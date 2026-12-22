@@ -21,19 +21,21 @@ from .eval_attestation import (
     verify_attestation,
 )
 from .eval_result import EvalEvidenceError, EvalResult, SuiteOutcome, parse_eval_result
-from .gateway import GateCheck, GateDecision
+from .gateway import AsyncGateCheck, GateCheck, GateDecision
 from .grants import GrantError, issue_grant, require_scopes, verify_grant
 from .manifest import AgentManifest
 from .payload import build_signed_payload
+from .revocation import RevocationCache
 from .runtime import AgentFrozen, AgentRuntime, ResolutionError, ResolvedAgent
 from .signers import HmacSigner, Signer, SignerError, get_signer
 from .signing import sign, verify
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "AgentManifest",
     "AgentRuntime",
+    "AsyncGateCheck",
     "EvalEvidenceError",
     "EvalResult",
     "GateCheck",
@@ -43,6 +45,7 @@ __all__ = [
     "AgentFrozen",
     "ResolutionError",
     "ResolvedAgent",
+    "RevocationCache",
     "Signer",
     "SignerError",
     "SuiteOutcome",

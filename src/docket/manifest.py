@@ -4,10 +4,11 @@ import hashlib
 import json
 import re
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,62}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+PACKAGE_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class ModelPolicy(BaseModel):
@@ -53,9 +54,10 @@ class AgentManifest(BaseModel):
     allowed_callers: list[str] | None = None
     # Pilot aşamasındaki ajanı yalnız bu gruplar kullanabilir (doküman: Kural 7).
     pilot_groups: list[str] | None = None
-    # Prompt/skill content lock: package_digest and per-skill digests. Optional so old
-    # manifests keep their canonical hash; when present the eval gate requires the eval
-    # evidence to carry the same package_digest.
+    # Prompt/skill/code content lock. Optional so old manifests keep their canonical hash;
+    # when present the eval gate requires the eval evidence to carry the same digest.
+    package_digest: str | None = None
+    # Deprecated name of package_digest. Kept unchanged because stored manifests may carry it.
     content_digest: str | None = None
     skill_digests: dict[str, str] | None = None
     # "Buluta çıkabilir" izni: cloud sağlayıcılı model kullanacak ajan bunu açıkça taşımak
@@ -78,6 +80,23 @@ class AgentManifest(BaseModel):
         if not SEMVER_RE.match(v):
             raise ValueError("version must be semver, e.g. 2.3.1")
         return v
+
+    @field_validator("package_digest")
+    @classmethod
+    def _digest_format(cls, v: str | None) -> str | None:
+        if v is not None and not PACKAGE_DIGEST_RE.fullmatch(v):
+            raise ValueError("package_digest must be 'sha256:' + 64 lowercase hex characters")
+        return v
+
+    @model_validator(mode="after")
+    def _digests_agree(self) -> "AgentManifest":
+        if self.package_digest and self.content_digest not in (None, self.package_digest):
+            raise ValueError("content_digest differs from package_digest")
+        return self
+
+    @property
+    def effective_package_digest(self) -> str | None:
+        return self.package_digest or self.content_digest
 
     @field_validator("allowed_callers", "pilot_groups")
     @classmethod

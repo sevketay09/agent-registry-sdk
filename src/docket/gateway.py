@@ -11,6 +11,9 @@ kararın dayanacağı kanıtı toplar ve fail-closed sınırı uygular:
 
 Durum kodları: dondurulmuş ajan 423, grant/kapsam/karar reddi 403, dondurma durumu
 bilinmiyor 503. Önbellek zamanı ``clock`` ile ölçülür; testte sahte saat verilebilir.
+
+One gateway serving many agents passes one shared ``RevocationCache`` to all its gates;
+``AsyncGateCheck`` is the same gate for asyncio services.
 """
 
 from __future__ import annotations
@@ -21,7 +24,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .grants import GrantError, require_scopes, verify_grant
-from .runtime import AgentFrozen, _default_fetch
+from .revocation import RevocationCache
+from .runtime import AgentFrozen
 from .signers import Signer
 
 POLICY_CONTEXT_KEYS = ("tainted", "batch_records", "pilot_group", "approval_ids")
@@ -37,14 +41,12 @@ class GateDecision:
     context: dict[str, Any] = field(default_factory=dict)
 
 
-class GateCheck:
-    """Dondurma + grant zorlayan, politika motoruna bağlam veren referans geçit yardımcısı."""
-
+class _Gate:
     def __init__(
         self,
         *,
-        base_url: str,
-        api_key: str,
+        base_url: str = "",
+        api_key: str = "",
         tenant: str,
         agent: str,
         grant_verifier: Signer,
@@ -53,97 +55,53 @@ class GateCheck:
         timeout: float = 5.0,
         fetch: Callable[[str, str, float], dict] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        revocations: RevocationCache | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
+        """With ``revocations`` the registry and timing arguments are the cache's, not ours."""
+        if revocations is None:
+            if not base_url or not api_key:
+                raise ValueError("base_url and api_key are required without a RevocationCache")
+            revocations = RevocationCache(
+                base_url=base_url,
+                api_key=api_key,
+                ttl_seconds=ttl_seconds,
+                max_stale_seconds=max_stale_seconds,
+                timeout=timeout,
+                fetch=fetch,
+                clock=clock,
+            )
+            revocations._grace_before_first_read = True
+        self.revocations = revocations
         self.tenant = tenant
         self.agent = agent
         self.grant_verifier = grant_verifier
-        self.ttl_seconds = ttl_seconds
-        self.max_stale_seconds = max_stale_seconds
-        self.timeout = timeout
-        self._fetch = fetch or _default_fetch
-        self._clock = clock
-        self._cursor = 0
-        self._frozen: set[str] = set()
-        self._at: float | None = None
-        self._unknown_since: float | None = None
 
-    # -- dondurma -------------------------------------------------------------
-
-    def _refresh(self) -> None:
-        payload = self._fetch(
-            f"{self.base_url}/v1/revocations?since={self._cursor}",
-            self.api_key,
-            self.timeout,
-        )
-        for change in payload.get("changes") or []:
-            key = f"{change['tenant']}/{change['name']}"
-            if change["frozen"]:
-                self._frozen.add(key)
-            else:
-                self._frozen.discard(key)
-        self._cursor = int(payload.get("cursor", self._cursor))
-        self._at = self._clock()
-
-    def _state(self) -> str:
-        """'fresh' | 'stale' | 'unknown' — TTL içi taze, max_stale içi bayat sayılır."""
-        now = self._clock()
-        age = None if self._at is None else now - self._at
-        if age is not None and age < self.ttl_seconds:
-            return "fresh"
-        try:
-            self._refresh()
-            self._unknown_since = None
-            return "fresh"
-        except Exception:  # noqa: BLE001 — ağ hatası kararı aşağıda verilir
-            if self._unknown_since is None:
-                self._unknown_since = now
-            if self._at is not None:
-                return "stale" if now - self._at < self.max_stale_seconds else "unknown"
-            return "stale" if now - self._unknown_since < self.max_stale_seconds else "unknown"
-
-    def is_frozen(self) -> bool:
-        """Ajan (ya da kiracısı) dondurulmuş mu; durum bilinmiyorsa AgentFrozen."""
-        if self._state() == "unknown":
-            raise AgentFrozen("revocation state unknown: registry unreachable")
-        key = f"{self.tenant}/{self.agent}"
-        return key in self._frozen or f"{self.tenant}/*" in self._frozen
-
-    # -- tek çağrı ------------------------------------------------------------
-
-    def check(
-        self,
-        tool: str,
-        grant_token: str,
-        *,
-        required_scopes: tuple[str, ...] | list[str] = (),
-        context: dict[str, Any] | None = None,
-        decide: Callable[[dict[str, Any]], bool | None] | None = None,
-    ) -> GateDecision:
-        """Bir araç çağrısını denetler; ``decide`` verilirse bağlamı ona geçirir."""
+    def _context(self, tool: str, incoming: dict[str, Any] | None) -> dict[str, Any]:
         base: dict[str, Any] = {
             "tenant": self.tenant,
             "agent": self.agent,
             "tool": tool,
             "subject": None,
         }
-        incoming = context or {}
-        for key in POLICY_CONTEXT_KEYS:
+        incoming = incoming or {}
+        for key in (*POLICY_CONTEXT_KEYS, "subject"):
             if key in incoming:
                 base[key] = incoming[key]
-        if "subject" in incoming:
-            base["subject"] = incoming["subject"]
+        return base
 
-        try:
-            frozen = self.is_frozen()
-        except AgentFrozen as exc:
-            return GateDecision(False, str(exc), 503, base)
+    def _judge(
+        self,
+        frozen: bool,
+        base: dict[str, Any],
+        grant_token: str,
+        required_scopes: tuple[str, ...] | list[str],
+        decide: Callable[[dict[str, Any]], bool | None] | None,
+    ) -> GateDecision:
         if frozen:
             return GateDecision(False, "agent is frozen", 423, base)
 
         try:
-            grant = verify_grant(grant_token, self.grant_verifier, audience=tool)
+            grant = verify_grant(grant_token, self.grant_verifier, audience=base["tool"])
             require_scopes(grant, *required_scopes)
         except GrantError as exc:
             return GateDecision(False, str(exc), 403, base)
@@ -156,3 +114,51 @@ class GateCheck:
             if verdict is False:
                 return GateDecision(False, "policy denied", 403, base)
         return GateDecision(True, "ok", 200, base)
+
+
+class GateCheck(_Gate):
+    """Dondurma + grant zorlayan, politika motoruna bağlam veren referans geçit yardımcısı."""
+
+    def is_frozen(self) -> bool:
+        """Ajan (ya da kiracısı) dondurulmuş mu; durum bilinmiyorsa AgentFrozen."""
+        return self.revocations.is_frozen(self.tenant, self.agent)
+
+    def check(
+        self,
+        tool: str,
+        grant_token: str,
+        *,
+        required_scopes: tuple[str, ...] | list[str] = (),
+        context: dict[str, Any] | None = None,
+        decide: Callable[[dict[str, Any]], bool | None] | None = None,
+    ) -> GateDecision:
+        """Bir araç çağrısını denetler; ``decide`` verilirse bağlamı ona geçirir."""
+        base = self._context(tool, context)
+        try:
+            frozen = self.is_frozen()
+        except AgentFrozen as exc:
+            return GateDecision(False, str(exc), 503, base)
+        return self._judge(frozen, base, grant_token, required_scopes, decide)
+
+
+class AsyncGateCheck(_Gate):
+    """``GateCheck`` for asyncio: the registry is polled off the event loop."""
+
+    async def is_frozen(self) -> bool:
+        return await self.revocations.is_frozen_async(self.tenant, self.agent)
+
+    async def check(
+        self,
+        tool: str,
+        grant_token: str,
+        *,
+        required_scopes: tuple[str, ...] | list[str] = (),
+        context: dict[str, Any] | None = None,
+        decide: Callable[[dict[str, Any]], bool | None] | None = None,
+    ) -> GateDecision:
+        base = self._context(tool, context)
+        try:
+            frozen = await self.is_frozen()
+        except AgentFrozen as exc:
+            return GateDecision(False, str(exc), 503, base)
+        return self._judge(frozen, base, grant_token, required_scopes, decide)

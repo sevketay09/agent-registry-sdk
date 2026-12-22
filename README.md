@@ -27,13 +27,22 @@ agent.grant_token  # re-verify on every tool call
 
 - `manifest` — the contract schema and its canonical `sha256`
 - `runtime` — signed `resolve`, grant verification, TTL cache, offline fallback, `subject` on resolve/attest
-- `gateway` — `GateCheck` for a tool gateway: cached freezes (423), grant/scope check (403), policy context, fail-closed 503
+- `gateway` — `GateCheck` for a tool gateway: cached freezes (423), grant/scope check (403), policy context, fail-closed 503; `AsyncGateCheck` for asyncio
+- `revocation` — `RevocationCache`, one freeze list shared by many gates
 - `grants` — short-lived scope grants, `require_scopes`
 - `signing` / `signers` — HMAC and Ed25519 (JWKS included)
 - `eval_result` / `eval_attestation` — validate and sign the evidence a registry accepts
 - `payload` — the exact bytes the registry signs, so both sides share one implementation
 
 Nothing else. No FastAPI, no psycopg, no registry CLI, no database.
+
+## Package digest
+
+`AgentManifest.package_digest` binds a version to its prompt, skills and code. The packaging tool
+computes it; this SDK only carries it and checks the format. For every file of the package take the
+POSIX path relative to the package root and the `sha256` hex of its bytes, sort by path, and take
+`sha256` of the UTF-8 text made of `<path>\0<hex>\n` lines, prefixed with `sha256:`. Timestamps
+and file modes never count.
 
 ## Install
 

@@ -1,6 +1,6 @@
 [project]
 name = "docket-sdk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Client SDK for an agent registry: verify a signed manifest, hold a scope grant, validate eval evidence — without pulling the server in"
 readme = "README.md"
 keywords = ["agents", "llm", "governance", "registry", "manifest", "signing", "audit"]

@@ -33,6 +33,11 @@ DEFAULT_TIMEOUT = 5.0
 class ResolutionError(Exception):
     """Manifest çözülemedi veya doğrulanamadı."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        # HTTP status when the registry answered; None for network and verification failures.
+        self.status = status
+
 
 class AgentFrozen(RuntimeError):
     """Ajan donduruldu: koşu sürdürülemez (fail-closed)."""
@@ -75,7 +80,7 @@ def _default_fetch(url: str, api_key: str, timeout: float) -> dict:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:  # 404 / 401 / 403
         detail = exc.read().decode("utf-8", "ignore")[:200]
-        raise ResolutionError(f"registry {exc.code}: {detail}") from exc
+        raise ResolutionError(f"registry {exc.code}: {detail}", status=exc.code) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ResolutionError(f"registry unreachable: {exc}") from exc
     except json.JSONDecodeError as exc:
@@ -182,9 +187,27 @@ class AgentRuntime:
         *,
         subject_type: str | None = None,
         subject: str | None = None,
+        version: str | None = None,
     ) -> ResolvedAgent:
-        """İmzalı manifesti çözer. Registry yoksa son geçerli kopyaya düşer."""
+        """İmzalı manifesti çözer. Registry yoksa son geçerli kopyaya düşer.
+
+        With ``version`` the registry is asked for exactly that release. The offline cache is
+        neither read nor written then: a caller pinning a version needs the registry's answer now.
+        """
         _check_subject(subject_type, subject)
+        if version is not None:
+            url = self._url(name, env, region, routing_key, subject_type, subject)
+            payload = self._fetch(
+                f"{url}&version={urllib.parse.quote(version, safe='')}",
+                self._api_key,
+                self.timeout,
+            )
+            agent = self._verify(
+                payload, expected_agent=name, expected_env=env, expected_region=region
+            )
+            if agent.version != version:
+                raise ResolutionError(f"asked for version {version}, got {agent.version}")
+            return agent
         try:
             payload = self._fetch(
                 self._url(name, env, region, routing_key, subject_type, subject),

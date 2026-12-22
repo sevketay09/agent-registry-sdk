@@ -2,6 +2,19 @@
 
 Both releases are published from this repository by tag (`v*`) through PyPI's trusted publisher.
 
+## 0.3.0
+
+- **`AgentManifest.package_digest`** — optional `sha256:` + 64 lowercase hex, absent from the
+  canonical JSON when unset. `content_digest` is deprecated: it behaves as before, and when both are
+  set they must be equal. Read `effective_package_digest` to get whichever is present.
+- **`RevocationCache`** — one freeze list shared by many gates (`GateCheck(..., revocations=)`), one
+  refresh at a time across threads and asyncio. A shared cache denies (503) until its first
+  successful read; a gate without one behaves as before.
+- **`AsyncGateCheck`** — the same decisions with `async check(...)`.
+- **Fix:** the gate no longer skips freeze events when there are more than one page of them.
+- **`AgentRuntime.resolve(..., version=)`** pins a release (no offline cache), and
+  `ResolutionError.status` carries the registry's HTTP status.
+
 ## 0.2.0
 
 - **`docket.gateway.GateCheck`** — reference helper for a tool gateway. TTL-cached
