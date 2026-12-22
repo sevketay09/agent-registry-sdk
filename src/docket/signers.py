@@ -285,6 +285,11 @@ def get_signer(settings) -> Signer:
     HMAC'te `REGISTRY_SIGNING_KEYS` (kid -> anahtar) rotasyona izin verir;
     tekil `REGISTRY_SIGNING_KEY` aktif kimliğin altına yerleştirilir.
     """
+    if settings.signing_backend == "ed25519":
+        # The grant key pair signs manifests too, so a client needs one public key set.
+        if not settings.grant_signing_key_path:
+            raise SignerError("signing_backend=ed25519 needs grant_signing_key_path")
+        return get_grant_signer(settings)
     if settings.signing_backend == "cosign":
         return CosignSigner(
             key_path=settings.cosign_key_path,
