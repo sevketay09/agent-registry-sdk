@@ -236,8 +236,12 @@ class AgentRuntime:
         cost_usd: float | None = None,
         subject_type: str | None = None,
         subject: str | None = None,
+        attempt: int | None = None,
     ) -> dict:
-        """Yüklenen sürümü bildirir; kapsama ve başarısızlık metrikleri buradan beslenir."""
+        """Yüklenen sürümü bildirir; kapsama ve başarısızlık metrikleri buradan beslenir.
+
+        ``attempt``: duraklayıp devam eden koşunun parça numarası (aynı ``run_id``, ilk parça 1).
+        """
         _check_subject(subject_type, subject)
         run_id = run_id or uuid.uuid4().hex
         body = {
@@ -253,6 +257,8 @@ class AgentRuntime:
         if subject_type is not None:
             body["subject_type"] = subject_type
             body["subject"] = subject
+        if attempt is not None:
+            body["attempt"] = attempt
         return self._post(self._attest_url(agent.agent), self._api_key, body, self.timeout)
 
     # -- dondurma (freeze) ---------------------------------------------------

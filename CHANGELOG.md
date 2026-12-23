@@ -2,6 +2,11 @@
 
 Both releases are published from this repository by tag (`v*`) through PyPI's trusted publisher.
 
+## Unreleased
+
+- **`AgentRuntime.attest(..., attempt=)`** — the part number of a run that paused and continued under
+  the same `run_id`; left out of the request when unset.
+
 ## 0.3.0
 
 - **`AgentManifest.package_digest`** — optional `sha256:` + 64 lowercase hex, absent from the
