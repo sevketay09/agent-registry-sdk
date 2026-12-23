@@ -342,3 +342,12 @@ def test_a_half_subject_is_refused_before_any_request(tmp_path) -> None:
     with pytest.raises(ValueError, match="together"):
         runtime.resolve("claim-triage", subject="cust-4711")
     assert called is False
+
+
+def test_an_empty_tool_list_stays_a_list():
+    empty = AgentManifest.model_validate({**MANIFEST, "tools": [], "data_scopes": []})
+    assert empty.tools == [] and empty.data_scopes == []
+    left_out = {k: v for k, v in MANIFEST.items() if k not in ("tools", "data_scopes")}
+    assert empty.sha256() == AgentManifest.model_validate(left_out).sha256()
+    # A stored version is read back with the same hash.
+    assert AgentManifest.model_validate_json(empty.canonical_json()).sha256() == empty.sha256()

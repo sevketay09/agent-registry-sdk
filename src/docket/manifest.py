@@ -112,11 +112,14 @@ class AgentManifest(BaseModel):
     @field_validator("tools", "skills", "data_scopes")
     @classmethod
     def _unique(cls, v: list[str] | None) -> list[str] | None:
-        if v is None:
-            return None
-        if len(set(v)) != len(v):
+        if v is not None and len(set(v)) != len(v):
             raise ValueError("duplicate entry")
-        # Boş liste `None`'a iner: telde ve kanonik JSON'da hiç görünmez.
+        return v
+
+    @field_validator("skills")
+    @classmethod
+    def _empty_skills_are_absent(cls, v: list[str] | None) -> list[str] | None:
+        # Only `skills` may be None. `tools: []` stays a list, the same as leaving it out.
         return v or None
 
     def canonical_json(self) -> str:
