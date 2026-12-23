@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .grants import GrantError, require_scopes, verify_grant
-from .revocation import RevocationCache
+from .revocation import UNKNOWN_SCOPE, RevocationCache
 from .runtime import AgentFrozen
 from .signers import Signer
 
@@ -89,16 +89,27 @@ class _Gate:
                 base[key] = incoming[key]
         return base
 
+    def _refusal(self, reason: str, base: dict[str, Any]) -> GateDecision:
+        return GateDecision(False, reason, 503 if reason == UNKNOWN_SCOPE else 423, base)
+
+    def _model_verdict(self, model: str | None, reason: str | None) -> GateDecision:
+        base = {"tenant": self.tenant, "agent": self.agent, "model": model}
+        return self._refusal(reason, base) if reason else GateDecision(True, "ok", 200, base)
+
+    def _unknown_model(self, model: str | None, exc: AgentFrozen) -> GateDecision:
+        base = {"tenant": self.tenant, "agent": self.agent, "model": model}
+        return GateDecision(False, str(exc), 503, base)
+
     def _judge(
         self,
-        frozen: bool,
+        frozen: str | None,
         base: dict[str, Any],
         grant_token: str,
         required_scopes: tuple[str, ...] | list[str],
         decide: Callable[[dict[str, Any]], bool | None] | None,
     ) -> GateDecision:
         if frozen:
-            return GateDecision(False, "agent is frozen", 423, base)
+            return self._refusal(frozen, base)
 
         try:
             grant = verify_grant(grant_token, self.grant_verifier, audience=base["tool"])
@@ -123,19 +134,30 @@ class GateCheck(_Gate):
         """Ajan (ya da kiracısı) dondurulmuş mu; durum bilinmiyorsa AgentFrozen."""
         return self.revocations.is_frozen(self.tenant, self.agent)
 
+    def check_model(self, model: str | None) -> GateDecision:
+        """May this model be called now? Freeze only: a model call carries no grant."""
+        try:
+            reason = self.revocations.check_model(self.tenant, self.agent, model)
+        except AgentFrozen as exc:
+            return self._unknown_model(model, exc)
+        return self._model_verdict(model, reason)
+
     def check(
         self,
         tool: str,
         grant_token: str,
         *,
+        kind: str | None = None,
         required_scopes: tuple[str, ...] | list[str] = (),
         context: dict[str, Any] | None = None,
         decide: Callable[[dict[str, Any]], bool | None] | None = None,
     ) -> GateDecision:
-        """Bir araç çağrısını denetler; ``decide`` verilirse bağlamı ona geçirir."""
+        """Bir araç çağrısını denetler; ``decide`` verilirse bağlamı ona geçirir.
+
+        ``kind`` (read, write, egress) is read by a write freeze; unset counts as a write."""
         base = self._context(tool, context)
         try:
-            frozen = self.is_frozen()
+            frozen = self.revocations.check_tool(self.tenant, self.agent, tool, kind)
         except AgentFrozen as exc:
             return GateDecision(False, str(exc), 503, base)
         return self._judge(frozen, base, grant_token, required_scopes, decide)
@@ -147,18 +169,26 @@ class AsyncGateCheck(_Gate):
     async def is_frozen(self) -> bool:
         return await self.revocations.is_frozen_async(self.tenant, self.agent)
 
+    async def check_model(self, model: str | None) -> GateDecision:
+        try:
+            reason = await self.revocations.check_model_async(self.tenant, self.agent, model)
+        except AgentFrozen as exc:
+            return self._unknown_model(model, exc)
+        return self._model_verdict(model, reason)
+
     async def check(
         self,
         tool: str,
         grant_token: str,
         *,
+        kind: str | None = None,
         required_scopes: tuple[str, ...] | list[str] = (),
         context: dict[str, Any] | None = None,
         decide: Callable[[dict[str, Any]], bool | None] | None = None,
     ) -> GateDecision:
         base = self._context(tool, context)
         try:
-            frozen = await self.is_frozen()
+            frozen = await self.revocations.check_tool_async(self.tenant, self.agent, tool, kind)
         except AgentFrozen as exc:
             return GateDecision(False, str(exc), 503, base)
         return self._judge(frozen, base, grant_token, required_scopes, decide)

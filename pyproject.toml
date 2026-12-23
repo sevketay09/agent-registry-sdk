@@ -18,7 +18,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
-dependencies = ["pydantic>=2.7", "cryptography>=42"]
+dependencies = ["pydantic>=2.7", "cryptography>=42", "jsonschema>=4.21"]
 
 [project.urls]
 Homepage = "https://ilkerhalil.github.io/agentic-framework-talk/"
@@ -28,7 +28,7 @@ Issues = "https://github.com/ilkerhalil/agent-registry-sdk/issues"
 Changelog = "https://github.com/ilkerhalil/agent-registry-sdk/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-cov>=5.0", "ruff>=0.7", "mypy>=1.13"]
+dev = ["pytest>=8.3", "pytest-cov>=5.0", "ruff>=0.7", "mypy>=1.13", "types-jsonschema"]
 
 [build-system]
 requires = ["hatchling"]

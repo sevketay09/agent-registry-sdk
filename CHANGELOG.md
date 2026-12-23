@@ -4,6 +4,14 @@ Both releases are published from this repository by tag (`v*`) through PyPI's tr
 
 ## Unreleased
 
+- **Freeze scopes** — `RevocationCache` reads `/v1/revocations?scopes=all`. A frozen tool, model or
+  all writes is refused with 423 (`tool is frozen`, `model is frozen`, `writes are frozen`) without
+  freezing the agent. `GateCheck.check(..., kind=)` takes the tool's kind: under a write freeze only
+  `read` runs, so an unset kind is refused. New `check_model(model)` on the gates, and
+  `check_tool` / `check_model` on the cache. A registry without scopes behaves as before.
+- **`AgentManifest.input_schema` and `.limits`** (`max_seconds`, `max_steps`) — optional, absent
+  from the canonical JSON when unset. The schema must be valid Draft 2020-12, at most 64 KiB, with
+  no `null` object values and no reference outside itself. Needs `jsonschema`.
 - **`AgentRuntime.attest(..., attempt=)`** — the part number of a run that paused and continued under
   the same `run_id`; left out of the request when unset.
 

@@ -271,6 +271,9 @@ class AgentRuntime:
             self.timeout,
         )
         for change in payload.get("changes") or []:
+            # A frozen tool, model or write access is the gateway's to refuse, not an agent freeze.
+            if change.get("scope_type") not in (None, "agent"):
+                continue
             key = f"{change['tenant']}/{change['name']}"
             if change["frozen"]:
                 self._frozen.add(key)
